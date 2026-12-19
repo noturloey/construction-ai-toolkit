@@ -1,0 +1,14 @@
+history_id,task_type,city,avg_delay_days,delay_frequency_pct,common_causes,season,sample_size,p90_delay_days
+H001,civil,all,12,17.9,,all,84,6
+H002,commissioning,all,5,13.6,,all,22,1
+H003,concrete,all,15,15.7,,all,566,5
+H004,demolition,all,13,18.5,,all,65,7
+H005,excavation,all,9,26.5,,all,83,6
+H006,facade,all,8,23.3,,all,150,4
+H007,fitout,all,11,21.1,,all,779,5
+H008,landscaping,all,4,16.1,,all,31,3
+H009,mep,all,15,13.5,,all,579,5
+H010,piling,all,8,25.0,,all,52,4
+H011,roofing,all,22,11.6,,all,146,2
+H012,structural_steel,all,23,37.9,,all,29,44
+H013,all,all,13,17.3,,all,3445,5

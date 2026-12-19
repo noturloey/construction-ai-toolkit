@@ -1,0 +1,216 @@
+// construction_app — owned by this service. Prisma Migrate is the only thing
+// that changes this schema (prisma/migrations). Other services never connect
+// to this database: the AI service reads project data through /api/internal.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------- project data
+
+model Project {
+  projectId      String   @id @map("project_id") @db.VarChar(20)
+  projectName    String   @map("project_name") @db.VarChar(200)
+  client         String   @db.VarChar(200)
+  location       String   @db.VarChar(200)
+  city           String   @db.VarChar(100)
+  latitude       Float
+  longitude      Float
+  startDate      DateTime @map("start_date") @db.Date
+  plannedEndDate DateTime @map("planned_end_date") @db.Date
+  budgetAud      Decimal  @map("budget_aud") @db.Decimal(14, 2)
+  projectType    String   @map("project_type") @db.VarChar(100)
+  projectManager String   @map("project_manager") @db.VarChar(200)
+
+  tasks      Task[]
+  defects    Defect[]
+  compliance ComplianceRecord[]
+  members    UserProject[]
+
+  @@map("projects")
+}
+
+model Task {
+  taskId            String    @id @map("task_id") @db.VarChar(20)
+  projectId         String    @map("project_id") @db.VarChar(20)
+  taskName          String    @map("task_name") @db.VarChar(200)
+  taskType          String    @map("task_type") @db.VarChar(100)
+  plannedStart      DateTime  @map("planned_start") @db.Date
+  plannedEnd        DateTime  @map("planned_end") @db.Date
+  actualStart       DateTime? @map("actual_start") @db.Date
+  actualEnd         DateTime? @map("actual_end") @db.Date
+  actualProgressPct Float     @default(0) @map("actual_progress_pct")
+  assignedCrew      String    @map("assigned_crew") @db.VarChar(100)
+  location          String    @db.VarChar(200)
+  isCriticalPath    Boolean   @default(false) @map("is_critical_path")
+  notes             String?
+
+  project      Project          @relation(fields: [projectId], references: [projectId], onDelete: Cascade)
+  defects      Defect[]
+  successors   TaskDependency[] @relation("predecessor")
+  predecessors TaskDependency[] @relation("successor")
+
+  @@index([projectId])
+  @@index([projectId, assignedCrew])
+  @@map("tasks")
+}
+
+model TaskDependency {
+  predecessorId String @map("predecessor_id") @db.VarChar(20)
+  successorId   String @map("successor_id") @db.VarChar(20)
+
+  predecessor Task @relation("predecessor", fields: [predecessorId], references: [taskId], onDelete: Cascade)
+  successor   Task @relation("successor", fields: [successorId], references: [taskId], onDelete: Cascade)
+
+  @@id([predecessorId, successorId])
+  @@index([successorId])
+  @@map("task_dependencies")
+}
+
+model Defect {
+  defectId     String    @id @map("defect_id") @db.VarChar(20)
+  projectId    String    @map("project_id") @db.VarChar(20)
+  taskId       String?   @map("task_id") @db.VarChar(20)
+  defectType   String    @map("defect_type") @db.VarChar(30)
+  severity     String    @db.VarChar(20)
+  description  String
+  reportedDate DateTime  @map("reported_date") @db.Date
+  resolvedDate DateTime? @map("resolved_date") @db.Date
+  status       String    @db.VarChar(20)
+  reportedBy   String    @map("reported_by") @db.VarChar(200)
+  costToFixAud Decimal   @default(0) @map("cost_to_fix_aud") @db.Decimal(14, 2)
+
+  project Project @relation(fields: [projectId], references: [projectId], onDelete: Cascade)
+  task    Task?   @relation(fields: [taskId], references: [taskId], onDelete: SetNull)
+
+  @@index([projectId, defectType])
+  @@map("defects")
+}
+
+model ComplianceRecord {
+  complianceId     String   @id @map("compliance_id") @db.VarChar(20)
+  projectId        String   @map("project_id") @db.VarChar(20)
+  regulationCode   String   @map("regulation_code") @db.VarChar(50)
+  regulationName   String   @map("regulation_name") @db.VarChar(200)
+  category         String   @db.VarChar(100)
+  status           String   @db.VarChar(20)
+  lastChecked      DateTime @map("last_checked") @db.Date
+  dueDate          DateTime @map("due_date") @db.Date
+  responsibleParty String   @map("responsible_party") @db.VarChar(200)
+  notes            String?
+
+  project Project @relation(fields: [projectId], references: [projectId], onDelete: Cascade)
+
+  @@index([projectId])
+  @@map("compliance_records")
+}
+
+// ---------------------------------------------------------------- identity & access
+
+/// A role: a named set of permissions plus how its users are scoped.
+/// Admins edit roles on the Permissions page; the policy that interprets them
+/// (what each permission allows, which are crew-safe) is code: src/domain/policy.ts.
+model Role {
+  /// slug, e.g. "pm", "safety_officer" (CHECK: lowercase, 2-32 chars)
+  id                 String   @id @db.VarChar(32)
+  name               String   @db.VarChar(100)
+  description        String   @default("")
+  /// users must have a crew and see / update only their crew's tasks;
+  /// permissions whose results cannot be cut to one crew are refused
+  crewScoped         Boolean  @default(false) @map("crew_scoped")
+  /// users of this role may be given every project
+  allProjectsAllowed Boolean  @default(false) @map("all_projects_allowed")
+  /// built-in admin: always holds every permission, cannot be changed or deleted
+  system             Boolean  @default(false)
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  permissions RolePermission[]
+  users       User[]
+
+  @@map("roles")
+}
+
+/// A web action (e.g. "task.edit") or an agent tool (e.g. "check_compliance") a role grants.
+model RolePermission {
+  roleId     String @map("role_id") @db.VarChar(32)
+  permission String @db.VarChar(64)
+  role       Role   @relation(fields: [roleId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@id([roleId, permission])
+  @@map("role_permissions")
+}
+
+model User {
+  id          String   @id @db.VarChar(50)
+  name        String   @db.VarChar(200)
+  role        String   @db.VarChar(32)
+  /// true = every project, current and future (only roles with allProjectsAllowed)
+  allProjects Boolean  @default(false) @map("all_projects")
+  /// crew-scoped roles see and update only this crew's tasks (required for them)
+  crew        String?  @db.VarChar(100)
+  slackId     String?  @unique @map("slack_id") @db.VarChar(30)
+  disabled    Boolean  @default(false)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  roleRef  Role          @relation(fields: [role], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  projects UserProject[]
+  apiKeys  ApiKey[]
+
+  @@index([role])
+  @@map("users")
+}
+
+model UserProject {
+  userId    String @map("user_id") @db.VarChar(50)
+  projectId String @map("project_id") @db.VarChar(20)
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [projectId], onDelete: Cascade)
+
+  @@id([userId, projectId])
+  @@index([projectId])
+  @@map("user_projects")
+}
+
+/// Personal API keys (MCP clients, scripts). Only the SHA-256 is stored.
+model ApiKey {
+  id         Int       @id @default(autoincrement())
+  userId     String    @map("user_id") @db.VarChar(50)
+  keyHash    String    @unique @map("key_hash") @db.Char(64)
+  label      String?   @db.VarChar(100)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz(3)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("api_keys")
+}
+
+/// Every authorization decision on every surface (web, MCP, Slack, services).
+model AuditEvent {
+  id         BigInt   @id @default(autoincrement())
+  ts         DateTime @default(now()) @db.Timestamptz(3)
+  surface    String   @db.VarChar(20)
+  userId     String?  @map("user_id") @db.VarChar(50)
+  role       String?  @db.VarChar(32)
+  action     String   @db.VarChar(20)
+  target     String   @db.VarChar(100)
+  args       Json     @default("{}")
+  decision   String   @db.VarChar(10)
+  reason     String?
+  durationMs Float?   @map("duration_ms")
+  resultSize Int?     @map("result_size")
+
+  @@index([ts])
+  @@index([userId, ts])
+  @@map("audit_events")
+}
